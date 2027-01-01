@@ -5,10 +5,11 @@ tests in temporary databases. A broker history failure is an error, never an inv
 current local broker dataset has three years of M15/H1 candles, but M5 has only 100,000 recent bars; every result must
 report the selected interval's actual available dates. Coverage of other intervals depends on broker and terminal limits.
 
-Current strategy definitions and evidence limits are documented in [strategies.md](strategies.md). Both rules use
+Current strategy definitions and evidence limits are documented in [strategies.md](strategies.md). All three rules use
 completed entry-timeframe candles and causally available price structure. Swing pivots are not available until their
-right-side confirmation bars close. Support/resistance width uses only trailing history, not the complete sample.
-All internal timestamps are UTC.
+right-side confirmation bars close. Support/resistance width uses only trailing history, not the complete sample, and
+the Donchian channel is shifted so the breakout candle is never inside its own prior high/low. All internal timestamps
+are UTC.
 
 The initial executable research adapter supports **confirmed bid-based, USD-settled linear gold CFDs** only.
 The adapter records MT5's symbol chart mode as bid or last; research rejects last/unknown price bases.
@@ -18,8 +19,9 @@ Each Backtesting.py integer unit is a broker volume step; economic OHLC prices a
 volume step. This preserves CFD P&L and permits fractional lots without interpreting lot counts as ounces. Quantities
 are rounded down and recalculated at actual modeled entry prices. Entry signals execute at the next bar open.
 
-Exploratory `backtest` defaults to both strategies on M1/M5/M15/M30/H1 in one campaign. Each interval records its
+Exploratory `backtest` defaults to all strategies on M1/M5/M15/M30/H1/H4/D1 in one campaign. Each interval records its
 own actual data coverage and missing intervals are explicit. The starting balance is $1,000 independently of MT5.
+The default strategy is the Donchian trend breakout on M15.
 Account replay applies 5% daily loss from UTC day equity, 3% weekly loss from Monday 00:00 UTC, 10% peak drawdown,
 five consecutive net losses followed by a configurable 60-minute research cooldown, and ten filled trades per UTC day.
 Rejected orders do not consume the daily quota. One simultaneous position is the default; additional positions
@@ -36,9 +38,10 @@ account balance, percentage return, or percentage drawdown. The three descriptiv
 inspected research; they are not described as an untouched holdout. `--investigate-rules` adds bounded rule
 sensitivity checks without automatically selecting parameters. `--account-only` omits this study.
 
-The strategies define stops and targets from sweep extremes, opposing swing liquidity, or the other support/resistance
-zone. Generic stop/target grid search is disabled because it would replace those structural brackets and misrepresent
-the rule being tested. Users can edit versioned strategy parameters and run a new development comparison.
+The strategies define stops and targets from sweep extremes, opposing swing liquidity, the other support/resistance
+zone, or an ATR-based Donchian breakout bracket. Generic stop/target grid search is disabled because it would replace
+those structural brackets and misrepresent the rule being tested. Users can edit versioned strategy parameters and run
+a new development comparison.
 
 Spread is a configured fixed absolute price assumption. Long entries pay spread; short exit triggers are shifted to
 bid-equivalent levels, and short exits pay spread. Adverse slippage applies to entries and exits. Commission is charged
@@ -63,10 +66,12 @@ training, validation, and 12-month/3-month rolling forward windows. A candidate 
 and 60% positive folds. Rank by median forward expectancy in R and then validation drawdown. Report folds, market
 regime performance, and extraordinary-trade concentration. Do not choose on win rate.
 
-Final approval requires validation screening plus positive holdout expectancy, PF >1.3, drawdown <10%, 200 distinct
+Final approval requires validation screening plus positive holdout expectancy, PF >1.3, drawdown <10%, 30 distinct
 validation+holdout trades, positive 1.5x/2x cost stresses, confirmed gap coverage, and largest winning trade under 20%
-of gross gains. Metrics with insufficient samples or zero denominators are null; annualized return requires a year and
-Sharpe/Sortino require 60 daily observations. Return ratios use daily calendar observations and zero risk-free rate.
+of gross gains. The out-of-sample trade floor was lowered from 200 to 30 so higher-timeframe and swing rules can be
+evaluated on a single instrument. Metrics with insufficient samples or zero denominators are null; annualized return
+requires a year and Sharpe/Sortino require 60 daily observations. Return ratios use daily calendar observations and zero
+risk-free rate.
 
 Approval is tied to strategy parameters, broker/source, symbol specifications, costs, and dataset evidence. The final
 holdout is atomically claimed before examination. Software cannot enforce honest research outside this application:
@@ -78,3 +83,7 @@ separate simulated forward ledger using the next broker candle, configured costs
 stop-first OHLC outcomes. Its win rate and P&L are estimates, not broker fills. Auto execute requires a fresh audited
 environment-specific authorization and logs actual broker orders and deal cashflows separately. LIVE orders use real
 funds; GUI warnings identify the real-money environment, and the MT5 account type must match XAU_MODE exactly.
+AUTO cost estimates are marked unverified until the user explicitly confirms them (or enters Custom costs), which is
+required before holdout validation and automatic-order approval. Automatic and comparison research loads enough prior
+per-timeframe candles for indicator warm-up, including daily candles; the partition floor allows three-year D1 samples
+while the walk-forward and trade-count policy still rejects histories that are too short.

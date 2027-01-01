@@ -5,8 +5,11 @@
 Configure a matching MT5 DEMO or LIVE account and run doctor first. Start the monitor with automatic orders off to observe broker/account
 state and establish trustworthy period resets. Verify downloaded history, actual account equity, source, timestamps,
 and broker symbol contract specifications. The service scans all registered strategies by default; narrow its list on
-the Strategies page if needed. Auto execute is the selected mode, not proof the monitor is running. Only a strategy with
-matching research approval and account authorization can submit orders. Keep the MT5 terminal logged in and available.
+the Strategies page if needed. The primary default is `trend_breakout` (M15). Auto execute is the selected mode, not
+proof the monitor is running. Only a strategy with matching research approval and account authorization can submit
+orders. Automatic-order approval also requires confirmed costs (automatic estimates explicitly accepted or Custom
+values entered) and a fresh broker session export matching the symbol and server. Keep the MT5 terminal logged in
+and available; any broker company is accepted unless `XAU_EXPECTED_COMPANY` is deliberately configured.
 
 Daily reset is midnight UTC; weekly reset is Monday midnight UTC. Loss uses equity changes adjusted for deposits
 and withdrawals, so floating P&L, commissions, and swaps affect limits. Drawdown uses a cash-flow-adjusted equity
@@ -63,7 +66,10 @@ not performed. Rotating JSON logs cap routine log files. SQLite candle history g
 - **No history:** increase “Max bars in chart”, load broker charts, retry download, and inspect coverage. Broker limitations cannot be repaired with synthetic prices.
 - **No strategy approval:** inspect sample size, out-of-sample metrics, costs, gaps, folds, and concentration. Failure is a valid result.
 - **Risk baselines missing:** keep monitoring through the UTC day/week boundary; startup balance is not prior midnight equity.
-- **Session metadata stale:** re-run the read-only exporter and verify server offset. Broker holiday changes require updated evidence.
+- **Session metadata missing or stale:** attach `scripts/SessionExporterEA.mq5` to an XAUUSD chart (or re-run `scripts/ExportSessions.mq5`), copy `xau_sessions.json` to this PC, enter its path in Getting Started, and verify the export matches the account's exact symbol and server. Broker DST or holiday changes require updated evidence.
+- **Automatic costs not confirmed:** in Getting Started open **More risk and cost settings**, tick the confirmation checkbox (or switch to Custom and enter broker fees), then save again; a developer CLI can run `doctor` followed by `confirm-costs`.
+- **Monitor scans strategies but submissions are blocked:** check the Overview authorization blockers: strategy approval, cost confirmation, fresh session export, open MT5 permissions, reduced exposure, verified baselines, and an explicit account authorization while the monitor is stopped.
+- **Account currency not USD:** validated order sizing currently supports USD-settled accounts only; research still runs with an explicit cost model.
 - **Unknown order result:** inspect MT5 positions and history. Preserve intent records and wait for reconciliation; never blind-resend.
 - **DNS/install errors:** verify DNS and HTTPS access to pypi.org/files.pythonhosted.org. Do not disable TLS checks. Dependency resolution here needed an IPv4 workaround for unreliable local DNS.
 - **Dashboard empty:** start the monitor or download data. Empty indicators are honest unavailable-state reporting.

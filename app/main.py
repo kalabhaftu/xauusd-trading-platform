@@ -53,9 +53,11 @@ def research_inputs(settings, store, args, timeframes=None):
     end = pd_timestamp(args.end) if args.end else max(
         frame.index[-1] + timedelta(minutes=TIMEFRAMES[tf]) for tf, frame in available.items())
     start = pd_timestamp(args.start) if args.start else end - timedelta(days=365 * 3)
-    # Keep prior completed bars so swing and rolling-zone state is ready at evaluation start.
-    warmup_start = start - timedelta(days=90)
-    frames = {tf: f.loc[(f.index >= warmup_start) & (f.index < end)] if not f.empty else f
+    # Keep enough prior completed bars for each interval's indicator warm-up
+    # (EMA(200) on D1 needs roughly a year of extra daily candles).
+    warmup_days = {tf: max(90, math.ceil(300 * TIMEFRAMES[tf] / 1440 * 1.6) + 7) for tf in selected}
+    frames = {tf: f.loc[(f.index >= start - timedelta(days=warmup_days[tf])) & (f.index < end)]
+              if not f.empty else f
               for tf, f in frames.items()}
     spec_data = store.get(f"spec:{source}:{symbol}")
     if not spec_data:
@@ -72,14 +74,25 @@ def research_inputs(settings, store, args, timeframes=None):
     account = store.get("active_account", {})
     custom_costs = settings.cost_mode == "CUSTOM"
     profile = (store.get(f"auto_cost_profile:{source}:{symbol}", {}) if not custom_costs else {})
+    confirmed_values = profile.get("values", {}) or {}
+    # Only the exact confirmed estimates count as verified; a CLI/dashboard cost
+    # override must be explicitly confirmed again or entered in Custom mode.
+    auto_confirmed = bool(profile.get("confirmed")) and all((
+        commission == confirmed_values.get("commission_per_lot"),
+        spread == confirmed_values.get("max_spread"),
+        slippage == confirmed_values.get("slippage_price"),
+        swap_long == confirmed_values.get("swap_long_per_lot_day"),
+        swap_short == confirmed_values.get("swap_short_per_lot_day"),
+    ))
     cost = CostProfile(commission_per_lot=commission, spread_price=spread,
                        slippage_price=slippage,
                        swap_long_per_lot_day=swap_long,
                        swap_short_per_lot_day=swap_short,
                        account_currency=account.get("currency", "USD"), margin_fraction=args.margin,
                        source=(f"{source}:user-entered costs" if custom_costs else
+                               f"{source}:confirmed automatic broker costs" if auto_confirmed else
                                f"{source}:automatic broker values and starter estimates"),
-                       costs_verified=custom_costs and profile.get("verified", True))
+                       costs_verified=custom_costs or auto_confirmed)
     store.set("research_source", source)
     store.set("research_cost", cost.model_dump())
     return frames, SymbolSpec(**spec_data), cost, start, end
@@ -124,12 +137,21 @@ def doctor(settings, store):
             checks["symbol_specification"] = spec.model_dump(mode="json")
             checks["max_slippage_price"] = (settings.max_slippage_points or 0) * spec.point
             if settings.cost_mode == "AUTO":
+                profile_key = f"auto_cost_profile:{account.server}:{symbol}"
+                previous_profile = store.get(profile_key, {}) or {}
                 profile = broker.automatic_cost_profile(symbol, account.currency)
+                cost_keys = ("commission_per_lot", "swap_long_per_lot_day", "swap_short_per_lot_day")
+                previous_values = previous_profile.get("values", {}) or {}
+                unchanged = (all(previous_values.get(key) == profile["values"].get(key) for key in cost_keys)
+                             and previous_profile.get("swaps_verified") == profile.get("swaps_verified"))
                 profile["values"].update({"max_spread": settings.max_spread or 0.50,
                                           "max_slippage_points": max(
                                               1, math.ceil((settings.slippage_price or 0.20) / spec.point)),
                                           "slippage_price": settings.slippage_price or 0.20})
-                store.set(f"auto_cost_profile:{account.server}:{symbol}", profile)
+                if previous_profile.get("confirmed") and unchanged:
+                    profile["confirmed"] = True
+                    profile["confirmed_at"] = previous_profile.get("confirmed_at")
+                store.set(profile_key, profile)
                 checks["automatic_costs"] = {key: value for key, value in profile.items() if key != "values"}
             store.set("active_account", account)
             store.set("active_symbol", symbol)
@@ -263,7 +285,7 @@ def arm_execution(settings, store, args):
 def parser():
     result = argparse.ArgumentParser(description="XAU/USD research, signal monitoring, and guarded MT5 automation")
     sub = result.add_subparsers(dest="command", required=True)
-    for name in ("doctor", "status", "demo", "stop", "halt", "reset-halt"):
+    for name in ("doctor", "status", "demo", "stop", "halt", "reset-halt", "confirm-costs"):
         sub.add_parser(name)
     download = sub.add_parser("download-data")
     download.add_argument("--timeframes", nargs="+", default=["M15", "H1"])
@@ -272,7 +294,9 @@ def parser():
     download.add_argument("--refresh", action="store_true", help="Retry cached chunks with broker history gaps")
     for name in ("backtest", "compare-strategies", "validate-strategy"):
         research = sub.add_parser(name)
-        research.add_argument("--strategy", default="all" if name == "backtest" else "ict_sweep_mss_fvg")
+        research.add_argument("--strategy", default="all" if name == "backtest" else None,
+                              help="Registered strategy name. Defaults to all for backtest and the active "
+                                   "strategy for validation.")
         research.add_argument("--source")
         research.add_argument("--symbol")
         research.add_argument("--start")
@@ -300,7 +324,7 @@ def parser():
                                   help="Compare bounded rule variants as setup diagnostics; does not auto-tune or approve")
         else:
             research.add_argument("--timeframe", choices=["M1", "M5", "M15", "M30", "H1", "H4", "D1"],
-                                  default="M1")
+                                  default="M15")
         if name == "validate-strategy":
             research.add_argument("--consume-holdout", action="store_true")
     for name, flag in (("arm-demo", "--confirm-first-order"),
@@ -346,6 +370,17 @@ def main(argv=None):
                 CircuitBreaker(store, f"{settings.account_server}:{settings.account_login}").trip("Operator CLI halt")
             output = {"command_id": store.enqueue(args.command,
                        {"account": f"{settings.account_server}:{settings.account_login}"}), "state": "queued"}
+        elif args.command == "confirm-costs":
+            from app.config.user_setup import confirm_automatic_costs
+            account = store.get("active_account", {}) or {}
+            server = account.get("server") or settings.account_server
+            chosen_symbol = settings.symbol or store.get("active_symbol")
+            if not server or not chosen_symbol:
+                raise ValueError("Run doctor or save Getting Started first to collect automatic cost estimates")
+            confirmed = confirm_automatic_costs(store, server, chosen_symbol)
+            output = {"confirmed": True, "server": server, "symbol": chosen_symbol,
+                      "values": confirmed.get("values"), "swap_source": confirmed.get("swap_source"),
+                      "note": "Commission remains the MT5 estimate; review it against your broker statement."}
         elif args.command == "demo":
             from app.service import DemoService
             DemoService(settings, store).run()
@@ -417,7 +452,8 @@ def main(argv=None):
                 from app.backtesting.research import research
                 from app.config.research import ResearchPolicy
                 policy = ResearchPolicy.model_validate_json(Path(args.policy).read_text(encoding="utf-8"))
-                names = list(REGISTRY) if args.command == "compare-strategies" else [args.strategy]
+                names = list(REGISTRY) if args.command == "compare-strategies" else [
+                    args.strategy or settings.active_strategy]
                 output = research(store, frames, names, spec, cost, settings.report_dir, args.capital,
                                   getattr(args, "consume_holdout", False), policy, risk_fraction,
                                   evaluation_start=evaluation_start,

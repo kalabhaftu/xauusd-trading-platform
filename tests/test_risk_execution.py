@@ -29,10 +29,18 @@ def test_broker_contract_and_floor(broker):
 
 
 @pytest.mark.parametrize("change", [{"login": 99}, {"server": "Other"}, {"environment": "LIVE"},
-                                     {"company": "Other"}, {"expert_allowed": False}])
+                                     {"expert_allowed": False}])
 def test_account_identity(settings, broker, change):
     with pytest.raises(RuntimeError):
         verify_account(broker.account().model_copy(update=change), settings)
+
+
+def test_broker_company_is_optional_unless_configured(settings, broker):
+    other_company = broker.account().model_copy(update={"company": "Other Broker"})
+    verify_account(other_company, settings)
+    strict = settings.model_copy(update={"expected_company": "Exness"})
+    with pytest.raises(RuntimeError, match="company"):
+        verify_account(other_company, strict)
 
 
 def test_risk_defaults_disarmed(settings, store, broker, signal, book, schedule):

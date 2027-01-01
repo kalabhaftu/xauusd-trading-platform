@@ -1,7 +1,7 @@
 {
   "min_profit_factor": 1.3,
   "max_drawdown": 0.1,
-  "min_oos_trades": 200,
+  "min_oos_trades": 30,
   "min_training_trades": 20,
   "min_forward_folds": 3,
   "positive_fold_fraction": 0.6,

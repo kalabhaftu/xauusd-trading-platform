@@ -16,11 +16,12 @@ class Settings(BaseSettings):
     mt5_path: str | None = None
     account_login: int | None = None
     account_server: str | None = None
-    expected_company: str = "Exness"
+    # Empty accepts any broker company; set XAU_EXPECTED_COMPANY to enforce one.
+    expected_company: str = ""
     account_password: SecretStr | None = None
     symbol: str | None = None
     session_file: Path | None = None
-    active_strategy: str = "ict_sweep_mss_fvg"
+    active_strategy: str = "trend_breakout"
     cost_mode: Literal["AUTO", "CUSTOM"] = "AUTO"
     entries_armed: bool = False
     risk_per_trade: float = Field(default=0.0025, gt=0, le=1)

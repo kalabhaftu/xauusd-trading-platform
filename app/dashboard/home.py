@@ -22,7 +22,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.config.settings import Settings
-from app.config.user_setup import save_telegram_credentials, save_user_setup
+from app.config.user_setup import (
+    confirm_automatic_costs,
+    revoke_automatic_costs,
+    save_telegram_credentials,
+    save_user_setup,
+)
 from app.data.validation import BACKTEST_TIMEFRAMES
 from app.database.models import candles as candle_table
 from app.database.storage import Store
@@ -173,13 +178,19 @@ def display_records(table, limit=1000):
 
 PARAMETER_GROUPS = {
     "Entry and trade management": ("entry_timeframe", "max_holding_hours"),
+    "Trend breakout": ("channel_bars", "trend_ema_bars", "atr_bars", "atr_stop_multiple", "reward_multiple"),
     "ICT setup structure": ("swing_bars", "max_level_age_bars", "setup_expiry_bars", "fvg_confirmation_bars"),
     "Support and resistance": ("level_window_minutes", "minimum_window_bars", "minimum_prior_bounces"),
     "Risk/reward filter": ("minimum_reward_risk",),
 }
 PARAMETER_HELP = {
-    "entry_timeframe": "Completed candles used to form and confirm the setup. Download this interval before a backtest.",
+    "entry_timeframe": "Completed candles used to form and confirm the setup. Every interval M1 through D1 is supported; M15 is the trend breakout default.",
     "max_holding_hours": "Close the position after this many hours if its structural stop or target has not been reached.",
+    "channel_bars": "Prior completed candles used for the Donchian breakout high/low. The default 20 follows classic trend-breakout rules.",
+    "trend_ema_bars": "EMA length used as the trend regime filter: longs only above it, shorts only below it. Default 200.",
+    "atr_bars": "Average True Range lookback used to size the stop from recent volatility. Default 14.",
+    "atr_stop_multiple": "Stop distance as a multiple of ATR. Default 2.0.",
+    "reward_multiple": "Take-profit distance as a multiple of the risk distance. Default 3.0 lets winners run.",
     "swing_bars": "Bars on each side required to confirm a swing. It becomes usable only after the right-side bars close.",
     "max_level_age_bars": "Ignore an ICT swing after this many completed bars. This is an implementation setting, not a universal ICT rule.",
     "setup_expiry_bars": "Cancel an ICT setup if its FVG return does not happen within this many bars.",
@@ -313,7 +324,7 @@ def candles_chart():
     if not choices:
         st.info("No broker candles are stored yet. Download history from the Backtesting Lab instructions.")
         return
-    preferred = "M1" if "M1" in choices else choices[0]
+    preferred = "M15" if "M15" in choices else "M1" if "M1" in choices else choices[0]
     timeframe = st.selectbox("Downloaded timeframe", choices, index=choices.index(preferred))
     frame = store.load_candles(source, symbol, timeframe).tail(800)
     if frame.empty:
@@ -467,6 +478,7 @@ if page == "Getting Started":
                                         value=settings.max_positions, step=1,
                                         help="Maximum simultaneous positions for this account. The starter value is one.")
 
+    confirm_auto_costs = False
     with st.expander("More risk and cost settings", expanded=False):
         cost_mode = st.radio(
             "Broker costs and execution limits", ["AUTO", "CUSTOM"],
@@ -482,7 +494,12 @@ if page == "Getting Started":
             modeled_slippage = float(settings.slippage_price or .20)
             swap_long = float(settings.swap_long_per_lot_day or 0)
             swap_short = float(settings.swap_short_per_lot_day or 0)
-            st.info("Aurum uses a starter spread limit, converts its slippage allowance into your symbol's MT5 points, and reads swap values from MT5 when it can. MT5 does not report account commission through its Python API, so automatic mode estimates commission as zero. Backtests work with that estimate; a strategy cannot be approved for automatic orders until you confirm the broker costs in Custom mode.")
+            st.info("Aurum uses a starter spread limit, converts its slippage allowance into your symbol's MT5 points, and reads swap values from MT5 when it can. MT5 does not report account commission through its Python API, so automatic mode estimates commission as zero. Backtests work with that estimate. To allow automatic-order approval with these estimates, tick the confirmation below after checking your broker's actual fees.")
+            confirm_auto_costs = st.checkbox(
+                "I checked my broker's spread, commission, and swap and accept these automatic estimates",
+                value=bool(store.get(f"auto_cost_profile:{account.get('server') or settings.account_server}:{settings.symbol or store.get('active_symbol')}", {}).get("confirmed")),
+                help="Saved with your setup. You can change to Custom mode and enter exact broker fees at any time.",
+            )
         else:
             first, second = st.columns(2)
             max_spread = first.number_input("Maximum spread (gold price units)", min_value=.001,
@@ -514,9 +531,16 @@ if page == "Getting Started":
         close_attempts = third.number_input("Emergency close attempts", min_value=1, max_value=10,
                                             value=settings.emergency_close_attempts, step=1,
                                             help="Bounded retries for bot-owned positions that have no protective stop.")
-        session_path = st.text_input("Trading session schedule file (optional)",
+        session_path = st.text_input("Broker trading-session schedule file",
                                      value=str(settings.session_file or ""),
-                                     help="A current broker-exported schedule is required before the bot can authorize entries.")
+                                     placeholder="data/xau_sessions.json",
+                                     help="Required for automatic orders. Compile scripts/ExportSessions.mq5 in MetaEditor or "
+                                          "attach scripts/SessionExporterEA.mq5 to an XAUUSD chart so MT5 writes "
+                                          "xau_sessions.json, copy it to this PC, and enter its path here. The helper refreshes the "
+                                          "file automatically; entries are blocked if it is missing, stale, or for another symbol/server.")
+        if not session_path.strip():
+            st.caption("Automatic orders need this broker session file; the read-only MT5 helper scripts in the "
+                       "project's scripts folder export it. Signal-only and backtesting work without it.")
         telegram_defaults = store.get("telegram_preferences", {})
         telegram_configured = bool(settings.telegram_token and settings.telegram_chat_id)
         notifications_on = st.checkbox("Send Telegram updates", value=telegram_defaults.get("enabled", telegram_configured),
@@ -606,6 +630,19 @@ if page == "Getting Started":
                                                   "position_update_minutes": position_interval})
             result = check_broker_connection(configured(store))
             verified = result.get("broker", "").startswith("verified")
+            auto_cost_notice = ""
+            if verified and cost_mode == "AUTO":
+                cost_server = result.get("account", {}).get("server", "")
+                cost_symbol = result.get("symbol", "")
+                try:
+                    if confirm_auto_costs:
+                        confirm_automatic_costs(store, cost_server, cost_symbol)
+                        auto_cost_notice = " Automatic cost estimates were confirmed for approval use."
+                    elif (store.get(f"auto_cost_profile:{cost_server}:{cost_symbol}", {}) or {}).get("confirmed"):
+                        revoke_automatic_costs(store, cost_server, cost_symbol)
+                        auto_cost_notice = " Automatic cost confirmation was removed."
+                except Exception as cost_error:
+                    auto_cost_notice = f" Automatic costs were not confirmed: {cost_error}"
             telegram_notice = ""
             if telegram_result:
                 telegram_notice = ("Telegram test sent successfully." if telegram_result[0] else
@@ -621,12 +658,15 @@ if page == "Getting Started":
                 )
                 if telegram_notice:
                     connection_message += " " + telegram_notice
+                if auto_cost_notice:
+                    connection_message += auto_cost_notice
                 st.session_state["workspace"] = "Overview"
                 st.session_state["setup_flash"] = {"kind": "success", "message": connection_message}
                 automatic_costs = result.get("automatic_costs")
-                if automatic_costs and not automatic_costs.get("verified"):
+                if automatic_costs and not automatic_costs.get("verified") and not automatic_costs.get("confirmed"):
                     st.session_state["setup_flash"]["message"] += (
-                        " MT5 does not report its commission schedule; research uses an estimate until you confirm fees in Custom mode.")
+                        " MT5 does not report its commission schedule; confirm the automatic estimates above or enter "
+                        "fees in Custom mode before using holdout validation or automatic orders.")
                 st.rerun()
             else:
                 st.success("Your setup was saved. No order was submitted.")
@@ -918,10 +958,10 @@ elif page == "Backtesting Lab":
     operation = st.selectbox("Research task", ["backtest", "compare-strategies", "validate-strategy"],
                              format_func=lambda value: {"compare-strategies": "Compare all strategies",
                                  "validate-strategy": "Evaluate selected strategy",
-                                 "backtest": "Backtest both strategies across all intervals"}[value],
+                                 "backtest": "Backtest all strategies across all intervals"}[value],
                              help="Comparison and validation use chronological partitions. Full-range simulation is exploratory and cannot approve automation.")
     research_name = st.selectbox("Strategy to evaluate", ["all", *REGISTRY],
-                                format_func=lambda name: "Both strategies" if name == "all" else name) \
+                                format_func=lambda name: "All strategies" if name == "all" else name) \
         if operation == "backtest" else st.selectbox("Strategy to evaluate", list(REGISTRY)) \
         if operation == "validate-strategy" else None
     parameter_strategy = research_name if research_name in REGISTRY else None
@@ -931,11 +971,12 @@ elif page == "Backtesting Lab":
         st.warning("Download an entry timeframe (M1 through D1) before running historical analysis.")
         entries = ["M1"]
     backtest_timeframes = st.multiselect("Backtest intervals", list(BACKTEST_TIMEFRAMES),
-        default=list(BACKTEST_TIMEFRAMES), help="Run each selected interval independently. The default includes every interval from M1 to H1.") \
+        default=list(BACKTEST_TIMEFRAMES), help="Run each selected interval independently, from M1 through D1.") \
         if operation == "backtest" else []
-    timeframe = (backtest_timeframes[0] if backtest_timeframes else "M1") if operation == "backtest" else \
-        st.selectbox("Entry timeframe", entries, index=entries.index("M1") if "M1" in entries else 0,
-                     help="Signals are generated from each completed candle at this interval.")
+    preferred_timeframe = "M15" if "M15" in entries else entries[0]
+    timeframe = (backtest_timeframes[0] if backtest_timeframes else preferred_timeframe) if operation == "backtest" else \
+        st.selectbox("Entry timeframe", entries, index=entries.index(preferred_timeframe),
+                     help="Signals are generated from each completed candle at this interval. M15 is the simple default.")
     first, second = st.columns(2)
     start = first.date_input("Start", value=(utcnow() - pd.Timedelta(days=365 * 3)).date(),
                              help="Beginning of the scored interval. Earlier stored candles may be used only for indicator warm-up.")
@@ -955,6 +996,40 @@ elif page == "Backtesting Lab":
             st.warning(f"The requested start precedes stored {timeframe} history. The report will show the shortfall.")
     if not history_ready:
         st.warning("No stored candles exist for this entry interval. Download them before analysis.")
+    with st.expander("Download broker history from MT5", expanded=not stored_timeframes):
+        st.caption("Downloads real broker candles into this PC for charts and backtests. It never places an order. "
+                   "Stop the trading monitor first. M1 history can take much longer than M15 or H1.")
+        download_timeframes = st.multiselect(
+            "Intervals to download", list(BACKTEST_TIMEFRAMES), default=["M15", "H1"],
+            key="download_timeframes",
+            help="Start with M15 and H1. Add M1, M5, M30, H4, or D1 only if your broker keeps enough history.")
+        download_years = st.number_input("Years of history", min_value=1, max_value=10, value=3, step=1,
+                                         key="download_years",
+                                         help="Requests this many calendar years; the report shows the dates your broker actually provides.")
+        can_download = bool(settings.account_login and settings.account_server and download_timeframes) \
+            and health["state"] in ("STOPPED", "STALE", "FAILED")
+        if st.button("Download / refresh history from MT5", type="primary" if not stored_timeframes else "secondary",
+                     disabled=not can_download,
+                     help="Starts a background download from the configured MT5 account. Refresh the page after it finishes."):
+            try:
+                download_end = utcnow().date()
+                download_start = (utcnow() - pd.Timedelta(days=365 * int(download_years))).date()
+                Path("logs").mkdir(exist_ok=True)
+                download_command = [sys.executable, "-m", "app.main", "download-data",
+                                    "--timeframes", *download_timeframes,
+                                    "--start", download_start.isoformat(), "--end", download_end.isoformat()]
+                with open("logs/download-console.log", "a", encoding="utf-8") as log:
+                    download_process = subprocess.Popen(
+                        download_command, cwd=ROOT, stdout=log, stderr=log,
+                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                st.success(f"History download started (PID {download_process.pid}). Refresh this page after it "
+                           "finishes; progress diagnostics are in logs/download-console.log.")
+            except Exception as exc:
+                st.error(f"Could not start the history download: {exc}")
+        if not (settings.account_login and settings.account_server):
+            st.warning("Save the MT5 account in Getting Started before downloading history.")
+        elif health["state"] not in ("STOPPED", "STALE", "FAILED"):
+            st.info("Stop the trading monitor before downloading history.")
     if source and symbol:
         with store.engine.connect() as connection:
             coverage = connection.execute(select(candle_table.c.timeframe, func.count().label("candles"),
@@ -1006,11 +1081,17 @@ elif page == "Backtesting Lab":
             include_timeframes=False)
     else:
         parameters = {}
-        st.info("Both strategies use their saved/default rules independently at each selected interval.")
+        st.info("All strategies use their saved/default rules independently at each selected interval.")
     st.caption("Stops and targets follow each strategy's structure rules; the old generic ATR stop/target grid is no longer used.")
     with st.expander("Risk, costs, and execution assumptions", expanded=False):
         if settings.cost_mode == "AUTO":
-            st.caption("Automatic starter assumptions are in use. Verify broker costs in Getting Started before treating a research result as approval evidence.")
+            auto_profile = (store.get(f"auto_cost_profile:{source}:{symbol}", {}) or {}) if source and symbol else {}
+            if auto_profile.get("confirmed"):
+                st.caption("Confirmed automatic cost estimates are in use. Commission is still the broker "
+                           "commission you accepted in Getting Started.")
+            else:
+                st.caption("Automatic starter assumptions are in use, not yet confirmed. Confirm them in Getting "
+                           "Started before treating a research result as approval evidence.")
         columns = st.columns(2)
         spread = columns[0].number_input("Spread (gold price units)", min_value=0.0,
             value=float(settings.max_spread or 0.0), step=0.01,
@@ -1056,7 +1137,8 @@ elif page == "Backtesting Lab":
         include_setup_study = st.checkbox("Include independent setup study", value=True,
             help="Measure each setup at the broker minimum lot with account guards disabled and overlapping positions. Over-budget trades are flagged; its P&L is not an achievable account return.")
         investigate_rules = st.checkbox("Compare a small set of rule variants", value=False,
-            help="Compare gap-confirmation timing and support/resistance sample length. Records early/middle/late results without automatically choosing a winner.")
+            help="Compare Donchian channel length, gap-confirmation timing and support/resistance sample length. "
+                 "Records early/middle/late results without automatically choosing a winner.")
         consume_holdout = st.checkbox("I understand this full-range run is exploratory, not approval evidence",
             help="This allows repeatable parameter experiments. Use Validate strategy for the one-time approval holdout.")
     if operation == "validate-strategy":
@@ -1106,7 +1188,7 @@ elif page == "Backtesting Lab":
                 st.success(f"Analysis started (PID {process.pid}). Refresh later to see its saved result.")
             except Exception as exc:
                 st.error(f"Check the research settings: {exc}")
-    st.caption("The default backtest runs M1, M5, M15, M30 and H1 for both strategies in one saved comparison.")
+    st.caption("The default backtest runs M1, M5, M15, M30, H1, H4 and D1 for all strategies in one saved comparison.")
     with st.expander("Dataset quality and gaps"):
         quality_records = store.list("data_quality", 100)
         if quality_records:

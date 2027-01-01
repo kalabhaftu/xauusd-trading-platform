@@ -26,7 +26,7 @@ def verify_account(account: Account, settings: Settings, *, require_trading: boo
     settings.require_execution_environment()
     if account.login != settings.account_login or account.server != settings.account_server:
         raise BrokerError("Configured account identity does not match the terminal")
-    if settings.expected_company.lower() not in account.company.lower():
+    if settings.expected_company and settings.expected_company.lower() not in account.company.lower():
         raise BrokerError("Unexpected broker company")
     if account.environment != settings.mode:
         raise BrokerError(f"Configured {settings.mode} mode does not match connected account environment")

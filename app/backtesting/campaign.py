@@ -38,6 +38,9 @@ def _rule_variants(name, parameters, timeframe):
     if name == "ict_sweep_mss_fvg":
         return [(f"gap_confirmation_{delay}", {**parameters, "fvg_confirmation_bars": delay})
                 for delay in (0, 1, 2) if delay != parameters["fvg_confirmation_bars"]]
+    if name == "trend_breakout":
+        return [(f"channel_{bars}", {**parameters, "channel_bars": bars})
+                for bars in (10, 40) if bars != parameters["channel_bars"]]
     variants = []
     effective = max(parameters["minimum_window_bars"],
                     (parameters["level_window_minutes"] + TIMEFRAMES[timeframe] - 1) // TIMEFRAMES[timeframe])

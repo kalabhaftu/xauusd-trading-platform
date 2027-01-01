@@ -68,7 +68,7 @@ def test_backtest_starting_balance_is_independent_of_connected_account(tmp_path,
                    if item.label == "Starting balance for this backtest (USD)")
     assert capital.value == 1000.0
     intervals = next(item for item in application.multiselect if item.label == "Backtest intervals")
-    assert intervals.value == ["M1", "M5", "M15", "M30", "H1"]
+    assert intervals.value == ["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
     strategies = next(item for item in application.selectbox if item.label == "Strategy to evaluate")
     assert strategies.value == "all"
     assert next(item for item in application.checkbox if item.label == "Include independent setup study").value

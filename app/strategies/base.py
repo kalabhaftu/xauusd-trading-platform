@@ -35,6 +35,24 @@ class SupportResistanceParameters(Parameters):
     minimum_reward_risk: float = Field(default=1.0, gt=0, le=10)
 
 
+class DonchianTrendParameters(Parameters):
+    """Time-series trend breakout (Donchian channel + EMA regime filter + ATR bracket).
+
+    Defaults follow the classic public Turtle/Donchian breakout family and
+    time-series momentum research. They are starting points, not tuned optima:
+    the default entry interval is M15 so gold noise and spread stay manageable
+    for a small account.
+    """
+
+    entry_timeframe: Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1"] = "M15"
+    max_holding_hours: int = Field(default=72, ge=1, le=720)
+    channel_bars: int = Field(default=20, ge=5, le=200)
+    trend_ema_bars: int = Field(default=200, ge=20, le=1000)
+    atr_bars: int = Field(default=14, ge=2, le=100)
+    atr_stop_multiple: float = Field(default=2.0, gt=0, le=10)
+    reward_multiple: float = Field(default=3.0, gt=0, le=20)
+
+
 class Strategy:
     name = "base"
     description = ""
@@ -52,6 +70,10 @@ class Strategy:
 
     def signals(self, frames: dict[str, pd.DataFrame], symbol: str) -> list[Signal]:
         raise NotImplementedError
+
+    def warmup_bars(self) -> int:
+        """Completed candles needed before the rule has usable history."""
+        return 300
 
     def make_structural_signal(self, frame: pd.DataFrame, index: int, symbol: str,
                                direction: Direction, stop: float, target: float,

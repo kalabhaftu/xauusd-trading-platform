@@ -32,6 +32,12 @@ class SupportResistanceBounce(Strategy):
     parameters_model = SupportResistanceParameters
     rules_version = 3
 
+    def warmup_bars(self) -> int:
+        p = cast(SupportResistanceParameters, self.parameters)
+        minutes = TIMEFRAMES[p.entry_timeframe]
+        window_bars = max(p.minimum_window_bars, math.ceil(p.level_window_minutes / minutes))
+        return max(300, window_bars * 3 + 16)
+
     def signals(self, frames: dict[str, pd.DataFrame], symbol: str) -> list[Signal]:
         timeframe = self.parameters.entry_timeframe
         frame = frames.get(timeframe)

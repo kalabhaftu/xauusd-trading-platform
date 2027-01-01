@@ -7,7 +7,7 @@ from app.domain import digest
 from app.strategies.registry import build
 
 
-@pytest.mark.parametrize("name", ["ict_sweep_mss_fvg", "support_resistance_bounce"])
+@pytest.mark.parametrize("name", ["trend_breakout", "ict_sweep_mss_fvg", "support_resistance_bounce"])
 def test_parameter_grid_signal_reuse_matches_direct_strategy_signals(name, synthetic_frames):
     base = {"entry_timeframe": "M15"}
     template_strategy = build(name, base)
@@ -61,9 +61,9 @@ def test_complete_short_sample_comparison_reports_no_approval(store, synthetic_f
     frames = {"M15": synthetic_frames["M15"].iloc[:1000]}
     cost = CostProfile(commission_per_lot=5, spread_price=.2, slippage_price=.1,
                         swap_long_per_lot_day=-1, swap_short_per_lot_day=-1)
-    result = research(store, frames, ["ict_sweep_mss_fvg", "support_resistance_bounce"],
+    result = research(store, frames, ["trend_breakout", "ict_sweep_mss_fvg", "support_resistance_bounce"],
                       broker.spec("XAUUSD"), cost, tmp_path)
-    assert len(result["candidates"]) == 2
+    assert len(result["candidates"]) == 3
     assert result["status"] == "NO STRATEGY APPROVED FOR AUTOMATION"
     assert not result["approved"]
     assert store.list("backtest_results")

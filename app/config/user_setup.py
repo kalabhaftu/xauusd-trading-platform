@@ -46,6 +46,43 @@ def save_user_setup(store, current: Settings, *, mode: str, account_login: int,
     return validated
 
 
+def confirm_automatic_costs(store, server: str, symbol: str) -> dict[str, Any]:
+    """Explicitly accept the automatic broker-cost estimate for one server/symbol.
+
+    The estimate is seeded by the read-only MT5 connection check. Commission is
+    still an estimate (MT5 Python does not expose the broker schedule), so this
+    records a deliberate user confirmation instead of silently marking it verified.
+    """
+    key = f"auto_cost_profile:{server}:{symbol}"
+    profile = store.get(key)
+    if not profile or "values" not in profile:
+        raise ValueError("Run the MT5 connection check first so automatic cost estimates exist")
+    if not profile.get("swaps_verified"):
+        raise ValueError("MT5 could not convert swap values; enter broker costs manually in Custom mode")
+    confirmed = {**profile, "confirmed": True, "confirmed_at": utcnow().isoformat()}
+    store.set(key, confirmed)
+    account = store.get("active_account", {}) or {}
+    account_key = f"{server}:{account.get('login')}" if account.get("login") else None
+    store.record("activity", {"event": "automatic_costs_confirmed", "server": server,
+                              "symbol": symbol, "values": confirmed.get("values")}, account_key)
+    return confirmed
+
+
+def revoke_automatic_costs(store, server: str, symbol: str) -> dict[str, Any]:
+    """Remove explicit acceptance of automatic cost estimates without deleting them."""
+    key = f"auto_cost_profile:{server}:{symbol}"
+    profile = store.get(key) or {}
+    if not profile:
+        return profile
+    updated = {name: value for name, value in profile.items() if name not in ("confirmed", "confirmed_at")}
+    store.set(key, updated)
+    account = store.get("active_account", {}) or {}
+    account_key = f"{server}:{account.get('login')}" if account.get("login") else None
+    store.record("activity", {"event": "automatic_costs_confirmation_revoked", "server": server,
+                              "symbol": symbol}, account_key)
+    return updated
+
+
 def save_telegram_credentials(token: str, chat_id: str, env_path: Path | None = None) -> None:
     """Write Telegram secrets locally without displaying or committing them."""
     if not token.strip() or not chat_id.strip():

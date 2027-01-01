@@ -16,12 +16,18 @@ from app.strategies.registry import build
 logger = logging.getLogger(__name__)
 
 
+# 1000 bars was unreachable for daily candles inside the default three-year
+# research window (~750 trading days). The policy's walk-forward and trade-count
+# gates reject samples that are too small, so the structural floor is lower.
+MINIMUM_RESEARCH_BARS = 300
+
+
 def partitions(frame, timeframe="M1", evaluation_start=None):
-    if len(frame) < 1000:
+    if len(frame) < MINIMUM_RESEARCH_BARS:
         raise ValueError("Insufficient history for chronological research partitions")
     end = frame.index[-1] + pd.Timedelta(minutes=TIMEFRAMES[timeframe])
     start_index = frame.index.searchsorted(pd.Timestamp(evaluation_start)) if evaluation_start is not None else 0
-    if evaluation_start is not None and start_index >= len(frame) - 1000:
+    if evaluation_start is not None and start_index >= len(frame) - MINIMUM_RESEARCH_BARS:
         raise ValueError("Insufficient evaluation history after the requested start date")
     start = frame.index[start_index]
     span = end - start

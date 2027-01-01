@@ -159,7 +159,8 @@ def test_monitoring_service_persists_real_adapter_state_disarmed(settings, store
     service = DemoService(settings, store, broker)
     service.cycle()
     assert store.get("service")["state"] == "RUNNING"
-    assert store.get("service")["strategies"] == ["ict_sweep_mss_fvg", "support_resistance_bounce"]
+    assert store.get("service")["strategies"] == ["trend_breakout", "ict_sweep_mss_fvg",
+                                                   "support_resistance_bounce"]
     assert store.get("active_account")["equity"] == 10000
     assert broker.send_count == 0
     assert not store.load_candles("Exness-Demo", "XAUUSD", "M1").empty

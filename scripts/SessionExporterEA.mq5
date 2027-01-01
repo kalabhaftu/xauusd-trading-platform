@@ -1,4 +1,5 @@
-// Attach this READ-ONLY helper to a demo chart for fresh session metadata every minute.
+// Attach this READ-ONLY helper to an XAUUSD chart (demo or live) for fresh session metadata every minute.
+// Set ExportSymbol to the exact broker symbol name, for example XAUUSDm. It never submits trades.
 #property strict
 input string ExportSymbol = "XAUUSD";
 void ExportMetadata()

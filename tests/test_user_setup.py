@@ -1,4 +1,6 @@
-from app.config.user_setup import save_user_setup
+import pytest
+
+from app.config.user_setup import confirm_automatic_costs, revoke_automatic_costs, save_user_setup
 
 
 def test_gui_setup_persists_auto_preference_without_arming(settings, store):
@@ -22,8 +24,6 @@ def test_gui_setup_persists_auto_preference_without_arming(settings, store):
 
 
 def test_gui_setup_requires_matching_auto_mode(settings, store):
-    import pytest
-
     with pytest.raises(ValueError, match="Choose Signal only"):
         save_user_setup(
             store, settings, mode="DEMO", account_login=12345, account_server="Exness-Demo",
@@ -31,3 +31,27 @@ def test_gui_setup_requires_matching_auto_mode(settings, store):
             execution_mode="AUTO_LIVE", telegram_preferences={},
         )
     assert store.get("setup_complete") is None
+
+
+def test_automatic_costs_require_an_existing_profile_and_explicit_confirmation(store):
+    key = "auto_cost_profile:Exness-Demo:XAUUSD"
+    with pytest.raises(ValueError, match="connection check"):
+        confirm_automatic_costs(store, "Exness-Demo", "XAUUSD")
+
+    profile = {"values": {"commission_per_lot": 0.0, "slippage_price": .2,
+                          "swap_long_per_lot_day": 0.0, "swap_short_per_lot_day": 0.0},
+               "swaps_verified": False}
+    store.set(key, profile)
+    with pytest.raises(ValueError, match="swap"):
+        confirm_automatic_costs(store, "Exness-Demo", "XAUUSD")
+
+    store.set(key, {**profile, "swaps_verified": True})
+    confirmed = confirm_automatic_costs(store, "Exness-Demo", "XAUUSD")
+    assert confirmed["confirmed"] is True and confirmed["confirmed_at"]
+    assert store.get(key)["confirmed"] is True
+    assert store.list("activity")[0]["payload"]["event"] == "automatic_costs_confirmed"
+
+    revoked = revoke_automatic_costs(store, "Exness-Demo", "XAUUSD")
+    assert "confirmed" not in revoked and "confirmed_at" not in revoked
+    assert store.get(key).get("confirmed") is None
+    assert store.list("activity")[0]["payload"]["event"] == "automatic_costs_confirmation_revoked"

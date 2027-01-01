@@ -1,6 +1,7 @@
 import ctypes
 import importlib
 import logging
+import math
 import os
 import signal as os_signal
 import threading
@@ -207,10 +208,16 @@ class DemoService:
             self.cache_symbol = symbol
         strategies = [build(name, self.store.get(f"strategy_parameters:{name}", {}))
                       for name in strategy_names]
-        needed_timeframes: dict[str, int] = {}
+        # Required warmup is measured in completed bars so every timeframe works:
+        # D1 needs hundreds of days while M15 needs a few.
+        needed_bars: dict[str, int] = {}
         for strategy in strategies:
-            needed_timeframes[strategy.parameters.entry_timeframe] = 20
-        for timeframe, days in needed_timeframes.items():
+            timeframe = strategy.parameters.entry_timeframe
+            needed_bars[timeframe] = max(needed_bars.get(timeframe, 0), strategy.warmup_bars() + 5)
+        for timeframe, bars in needed_bars.items():
+            # Allow for weekends, holidays and the daily gold maintenance break so
+            # higher intervals (H1/H4/D1) still receive enough completed candles.
+            days = max(20, math.ceil(bars * TIMEFRAMES[timeframe] / 1440 * 1.6) + 7)
             current_bar = int(now.timestamp()) // (TIMEFRAMES[timeframe] * 60)
             if timeframe not in self.last_frames or current_bar != self.last_bars.get(timeframe):
                 frame = self.broker.candles(symbol, timeframe, now - timedelta(days=days), now)

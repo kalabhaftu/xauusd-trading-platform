@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 
 TIMEFRAMES = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440}
-BACKTEST_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1")
+# Every stored interval can be researched; nothing is restricted to one timeframe.
+BACKTEST_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
 
 
 def validate(frame: pd.DataFrame, timeframe: str) -> dict:

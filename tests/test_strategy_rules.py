@@ -134,6 +134,66 @@ def test_ict_confirms_gap_after_the_structure_break_without_future_leakage(direc
     assert strict.signals({"M15": frame}, "XAUUSD") == []
 
 
+def _trend_breakout_frame():
+    index = pd.date_range("2024-01-02", periods=27, freq="15min", tz="UTC")
+    rows = [(100.0, 100.5, 99.5, 100.0)] * 22 + [
+        (100.0, 102.5, 99.9, 102.0),
+    ] + [(102.0, 102.2, 101.8, 102.0)] * 4
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=index)
+
+
+def test_trend_breakout_long_short_brackets_and_causal_prefix():
+    parameters = {"entry_timeframe": "M15", "channel_bars": 5, "trend_ema_bars": 20, "atr_bars": 5}
+    strategy = build("trend_breakout", parameters)
+    frame = _trend_breakout_frame()
+
+    signals = strategy.signals({"M15": frame}, "XAUUSD")
+
+    assert len(signals) == 1
+    long_signal = signals[0]
+    assert long_signal.direction == Direction.LONG
+    assert long_signal.timestamp == frame.index[22] + pd.Timedelta(minutes=15)
+    assert long_signal.expires_at == long_signal.timestamp + pd.Timedelta(minutes=15)
+    assert long_signal.exit_at == long_signal.timestamp + pd.Timedelta(hours=72)
+    assert long_signal.stop_loss < long_signal.entry < long_signal.take_profit
+    assert long_signal.indicators["channel_high"] == 100.5
+    assert long_signal.indicators["channel_low"] == 99.5
+    assert long_signal.take_profit - long_signal.entry == pytest.approx(
+        3 * (long_signal.entry - long_signal.stop_loss))
+
+    # The breakout is unknown until its candle completes; later bars do not rewrite it.
+    assert strategy.signals({"M15": frame.iloc[:22]}, "XAUUSD") == []
+    prefix = strategy.signals({"M15": frame.iloc[:23]}, "XAUUSD")
+    assert prefix == signals
+
+    mirrored = pd.DataFrame({
+        "open": 200 - frame.open, "high": 200 - frame.low,
+        "low": 200 - frame.high, "close": 200 - frame.close,
+    }, index=frame.index)
+    short_signals = strategy.signals({"M15": mirrored}, "XAUUSD")
+    assert len(short_signals) == 1
+    assert short_signals[0].direction == Direction.SHORT
+    assert short_signals[0].stop_loss > short_signals[0].entry > short_signals[0].take_profit
+    assert short_signals[0].indicators["channel_low"] == 99.5
+    assert short_signals[0].indicators["channel_high"] == 100.5
+
+
+def test_trend_breakout_defaults_timeframes_and_warmup():
+    default = build("trend_breakout")
+    assert default.parameters.entry_timeframe == "M15"
+    assert default.parameters.channel_bars == 20
+    assert default.parameters.trend_ema_bars == 200
+    assert default.parameters.atr_bars == 14
+    assert default.parameters.atr_stop_multiple == 2.0
+    assert default.parameters.reward_multiple == 3.0
+    assert default.parameters.max_holding_hours == 72
+    assert default.warmup_bars() == 205
+    for timeframe in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
+        strategy = build("trend_breakout", {"entry_timeframe": timeframe})
+        assert strategy.parameters.entry_timeframe == timeframe
+        assert strategy.warmup_bars() == 205
+
+
 def test_sr_counts_historical_bounces_and_has_enough_h1_observations():
     index = pd.date_range("2024-01-02", periods=19, freq="1h", tz="UTC")
     close = [100 + (i % 4) * .1 for i in range(8)] + [120] + [101 + (i % 3) * .1 for i in range(6)] + [110, 110, 109, 108]

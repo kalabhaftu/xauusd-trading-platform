@@ -8,7 +8,7 @@ from app.data.validation import TIMEFRAMES
 from app.strategies.registry import REGISTRY
 
 
-def test_campaign_runs_both_strategies_on_all_five_intervals(store, synthetic_frames, broker, tmp_path):
+def test_campaign_runs_all_strategies_on_every_interval(store, synthetic_frames, broker, tmp_path):
     frames = {}
     for timeframe in DEFAULT_TIMEFRAMES:
         frame = synthetic_frames["M15"].iloc[:300].copy()
@@ -17,7 +17,8 @@ def test_campaign_runs_both_strategies_on_all_five_intervals(store, synthetic_fr
     cost = CostProfile(commission_per_lot=0, spread_price=0, slippage_price=0,
                        swap_long_per_lot_day=0, swap_short_per_lot_day=0)
     result = run_campaign(store, frames, list(REGISTRY), broker.spec("XAUUSD"), cost, tmp_path)
-    assert len(result["comparisons"]) == 10 and len(result["runs"]) == 20
+    expected_pairs = len(REGISTRY) * len(DEFAULT_TIMEFRAMES)
+    assert len(result["comparisons"]) == expected_pairs and len(result["runs"]) == expected_pairs * 2
     assert {(run["strategy"], run["entry_timeframe"], run["mode"]) for run in result["runs"]} == {
         (name, tf, mode) for name in REGISTRY for tf in DEFAULT_TIMEFRAMES for mode in ("account", "setup_study")}
     for run in result["runs"]:
@@ -41,8 +42,8 @@ def test_campaign_records_missing_intervals_instead_of_silently_dropping_them(st
     result = run_campaign(store, {"M15": synthetic_frames["M15"].iloc[:50]}, list(REGISTRY),
                           broker.spec("XAUUSD"), cost, tmp_path, include_setup_study=False)
     missing = [row["timeframe"] for row in result["coverage"] if row["status"] == "NO EVALUATION HISTORY"]
-    assert missing == ["M1", "M5", "M30", "H1"]
-    assert len(result["runs"]) == 2
+    assert missing == ["M1", "M5", "M30", "H1", "H4", "D1"]
+    assert len(result["runs"]) == len(REGISTRY)
 
 
 def test_cli_default_dispatches_every_interval_and_saves_a_single_comparison(
@@ -61,10 +62,10 @@ def test_cli_default_dispatches_every_interval_and_saves_a_single_comparison(
     monkeypatch.setattr("app.main.configured", lambda store: settings)
     monkeypatch.chdir(tmp_path)
     assert main(["backtest", "--source", source, "--symbol", symbol,
-                 "--start", "2024-01-01", "--end", "2024-01-03"]) == 0
+                 "--start", "2024-01-01", "--end", "2024-02-15"]) == 0
     import json
     output = json.loads(capsys.readouterr().out)
-    assert len(output["comparisons"]) == 10
+    assert len(output["comparisons"]) == len(REGISTRY) * len(DEFAULT_TIMEFRAMES)
     assert output["risk_limits"]["consecutive_loss_policy"] == "cooldown"
     assert output["initial_capital"] == 1000
     assert (Path(output["summary_report"]) / "batch.zip").is_file()

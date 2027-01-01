@@ -32,7 +32,9 @@ broker costs.
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.main doctor
+.\.venv\Scripts\python.exe -m app.main confirm-costs
 .\.venv\Scripts\python.exe -m app.main download-data --timeframes M15 H1
+.\.venv\Scripts\python.exe -m app.main backtest --timeframes M15 H1 H4 D1
 .\.venv\Scripts\python.exe -m app.main compare-strategies
 .\.venv\Scripts\python.exe -m streamlit run app/dashboard/home.py
 .\.venv\Scripts\python.exe -m app.main demo
@@ -42,7 +44,9 @@ broker costs.
 ```
 
 `doctor` checks SQLite, installed packages, explicit account identity, permissions, symbol specifications, quotes,
-and historical access. It never submits orders. An unavailable broker is reported explicitly.
+and historical access. It never submits orders. An unavailable broker is reported explicitly. It also stores automatic
+cost estimates per server/symbol; `confirm-costs` records your explicit acceptance of those estimates for holdout
+validation and automation. Any broker company is accepted unless `XAU_EXPECTED_COMPANY` is set.
 
 `demo` starts the separate live-market monitor, which checks all registered strategies by default and persists broker
 snapshots and UTC risk checkpoints. Opening Streamlit alone does not start monitoring; use **Start strategy monitor**
@@ -59,19 +63,26 @@ real losses. Both environments use the same strategies, journal, risk checks, ma
 stops, reconciliation, and account identity validation.
 
 To obtain broker session hours, compile and run `scripts/ExportSessions.mq5` in MetaEditor/MT5. Copy the produced
-`MQL5/Files/xau_sessions.json` into the project `data` folder configured by `XAU_SESSION_FILE`. Refresh daily and
-after broker offset/schedule changes. Alternatively attach the read-only `scripts/SessionExporterEA.mq5` helper to a
-chart and copy its refreshed export. Stale or missing schedules block automation. Neither helper submits orders.
+`MQL5/Files/xau_sessions.json` into the project `data` folder configured by `XAU_SESSION_FILE`, or enter its path in
+Getting Started. Refresh daily and after broker offset/schedule changes. Alternatively attach the read-only
+`scripts/SessionExporterEA.mq5` helper to a chart; it refreshes the export automatically every minute and you copy its
+refreshed file. Stale or missing schedules block automation. Neither helper submits orders.
 
 ## Research and authorization
 
-Exploratory backtests default to both strategies over the last three years requested from the local database,
-running M1, M5, M15, M30 and H1 together. Each pair gets a $1,000 account replay at 0.25% risk and an independent
-minimum-lot setup study. The account replay defaults to ten filled trades per UTC day and a 60-minute cooldown
-after five losses. The study evaluates all executable setups with account guards disabled and over-budget fills flagged;
-its P&L is a diagnostic, not a feasible account return. The current rules do not add a separate higher-timeframe trend filter. History
-coverage depends on the account, broker, symbol, and MT5 terminal limits; use the dashboard's coverage table before
-choosing a date range. Downloaded bars remain broker candles and their gaps remain visible in Data Quality.
+The simple default strategy is `trend_breakout` on M15: a Donchian channel breakout with an EMA(200) trend filter,
+2 ATR(14) stop, 3R target, and 72-hour time exit. It runs unchanged on every stored interval from M1 through D1. The
+registry also keeps the ICT sweep/MSS/FVG and rolling support/resistance rules. See [strategy definitions and evidence
+limits](docs/strategies.md) for the public design basis; no profitability is promised.
+
+Exploratory backtests default to all three strategies over the last three years requested from the local database,
+running M1, M5, M15, M30, H1, H4 and D1 together. Each pair gets a $1,000 account replay at 0.25% risk and an
+independent minimum-lot setup study. The account replay defaults to ten filled trades per UTC day and a 60-minute
+cooldown after five losses. The study evaluates all executable setups with account guards disabled and over-budget
+fills flagged; its P&L is a diagnostic, not a feasible account return. History coverage depends on the account, broker,
+symbol, and MT5 terminal limits; use the dashboard's coverage table before choosing a date range. Downloaded bars
+remain broker candles and their gaps remain visible in Data Quality. Validation requires at least 30 combined
+validation+holdout trades, which higher-timeframe rules can reach with sufficient history.
 Screening defaults are in `configs/research.json`; supply another validated JSON file with `--policy PATH`.
 Each experiment records assumptions, specifications, dataset hashes, chronological partitions, and reports.
 Download limitations and unresolved gaps are visible; missing prices are never manufactured.
@@ -87,20 +98,21 @@ The dashboard shows a readable comparison, performance summary, and trades table
 diagnostics go to the local `logs/research-console.log`.
 
 ```powershell
-# Both strategies, all five intervals, with account replay and independent setup study.
+# All strategies, all seven intervals, with account replay and independent setup study.
 .\.venv\Scripts\python.exe -m app.main backtest --start 2023-10-14 --end 2026-10-14
 # Add bounded rule sensitivity checks, or explicitly select one interval for debugging.
 .\.venv\Scripts\python.exe -m app.main backtest --investigate-rules
-.\.venv\Scripts\python.exe -m app.main backtest --strategy ict_sweep_mss_fvg --timeframe M5
+.\.venv\Scripts\python.exe -m app.main backtest --strategy trend_breakout --timeframe M15
 # Development comparison leaves the final holdout untouched.
-.\.venv\Scripts\python.exe -m app.main compare-strategies --start 2023-10-11 --end 2026-10-12
+.\.venv\Scripts\python.exe -m app.main compare-strategies --start 2023-10-11 --end 2026-10-12 --timeframe M15
 # Final evaluation is an explicit, one-time holdout claim after development selection.
-.\.venv\Scripts\python.exe -m app.main validate-strategy --strategy ict_sweep_mss_fvg --consume-holdout
+.\.venv\Scripts\python.exe -m app.main validate-strategy --strategy trend_breakout --timeframe M15 --consume-holdout
 ```
 
-Use the **same fixed date range and timeframe** for development and final evaluation. Run `compare-strategies`
-separately for M1, M5, M15, M30 and H1 when those data are available. The development comparison leaves the final 20%
-untouched. `validate-strategy --consume-holdout` is the explicit one-time evaluation after selecting parameters.
+Use the **same fixed date range and timeframe** for development and final evaluation. Run `compare-strategies` and
+`validate-strategy` with `--timeframe` for the interval you intend to trade (M1 through D1). The development comparison
+leaves the final 20% untouched. `validate-strategy --consume-holdout` is the explicit one-time evaluation after
+selecting parameters. If `--strategy` is omitted, validation defaults to the active primary strategy.
 The exploratory full-range `backtest` can be repeated to compare user-selected settings, but its full-sample results
 are not approval evidence. Only the explicit validation workflow claims the untouched holdout once.
 
